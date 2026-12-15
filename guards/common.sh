@@ -109,11 +109,15 @@ stay_awake() { [ -f "$STAY_AWAKE_FILE" ]; }
 
 RULE_FILE=/etc/polkit-1/rules.d/49-omarchy-guards.rules
 
-# Hibernation: ready, missing (Omarchy can set it up), disabled (Omarchy turned sleep off) or unsupported.
+# Hibernation: ready; missing (Omarchy can set it up); reboot (set up, but the running kernel has no resume= yet, so
+# a hibernate now couldn't be resumed); disabled (Omarchy turned sleep off); or unsupported.
 hibernate_state() {
   if command -v omarchy-sleep-disabled >/dev/null && omarchy-sleep-disabled; then echo disabled; return; fi
   if command -v omarchy-hibernation-available >/dev/null; then
-    if omarchy-hibernation-available; then echo ready; return; fi
+    if omarchy-hibernation-available; then
+      grep -q 'resume=' "${GUARDS_PROC_CMDLINE:-/proc/cmdline}" 2>/dev/null && echo ready || echo reboot
+      return
+    fi
     [ -r /sys/power/image_size ] && grep -qw disk /sys/power/state 2>/dev/null && { echo missing; return; }
     echo unsupported; return
   fi
@@ -124,9 +128,20 @@ hibernate_state() {
   esac
 }
 
+# What the lid guard really does at low battery: LOW_BATTERY_ACTION, or the nearest one this machine can do.
+effective_action() {
+  local hib
+  case "$LOW_BATTERY_ACTION" in
+    notify | poweroff) echo "$LOW_BATTERY_ACTION"; return ;;
+  esac
+  hib=$(hibernate_state)
+  [ "$hib" = disabled ] && { echo notify; return; }
+  if [ "$LOW_BATTERY_ACTION" = hibernate ] && [ "$hib" != ready ]; then echo suspend; else echo "$LOW_BATTERY_ACTION"; fi
+}
+
 # The logind action that acting past other programs' sleep blocks needs, for LOW_BATTERY_ACTION.
 past_blocks_action() {
-  case "$LOW_BATTERY_ACTION" in
+  case "$(effective_action)" in
     hibernate) echo org.freedesktop.login1.hibernate-ignore-inhibit ;;
     suspend) echo org.freedesktop.login1.suspend-ignore-inhibit ;;
     poweroff) echo org.freedesktop.login1.power-off-ignore-inhibit ;;

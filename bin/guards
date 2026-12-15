@@ -14,6 +14,7 @@
 #   guards config edit                open the file in $EDITOR
 #   guards setup                      one-time setup for the low-battery action, with a password prompt: hibernation
 #                                     (Omarchy's omarchy-hibernation-setup) and acting past other programs' sleep blocks
+#   guards setup hibernation          only hibernation;  guards setup rule: only the sleep-block rule
 #   guards setup check                what setup is missing, as JSON
 #   guards setup remove               remove the sleep-block rule
 #   guards autostart                  start the START_AT_LOGIN guards, once per login (the bar widget runs this)
@@ -130,48 +131,60 @@ setup_json() {
   [ "$LOW_BATTERY_ACTION" = hibernate ] && [ "$hib" = missing ] && needs=true
   [ "$past" = false ] && needs=true
   jq -nc --arg hib "$hib" --argjson past "$past" --argjson needs "$needs" --arg action "$LOW_BATTERY_ACTION" \
-    '{hibernation: $hib, pastBlocks: $past, needed: $needs, action: $action}'
+    --arg eff "$(effective_action)" \
+    '{hibernation: $hib, pastBlocks: $past, needed: $needs, action: $action, effective: $eff}'
+}
+
+setup_hibernation() {
+  case "$(hibernate_state)" in
+    ready) echo "Hibernation: set up." ;;
+    reboot) echo "Hibernation is set up. Restart the laptop to finish; until then the guard suspends instead." ;;
+    missing)
+      echo "Hibernation isn't set up. Omarchy's setup makes a swapfile the size of your RAM and turns on resume from it."
+      echo "It takes effect after you restart the laptop; until then the guard suspends instead."
+      echo
+      if omarchy-hibernation-setup; then
+        echo; echo "Hibernation is set up. Restart the laptop to finish."
+        return 0
+      fi
+      echo "Hibernation setup didn't finish: the guard will suspend instead."; return 1 ;;
+    disabled) echo "Omarchy has sleep turned off on this machine, so the guard can't hibernate or suspend: it only warns." ;;
+    *) echo "This machine can't hibernate, so the guard suspends instead." ;;
+  esac
+  return 1
+}
+
+setup_rule() {
+  if past_blocks_allowed; then echo "Acting past other programs' sleep blocks: allowed."; return 1; fi
+  echo "Other programs (T3 Code, video players, ...) can block sleep, and then the $(effective_action) would be refused."
+  echo "A polkit rule lets you, in your own active session, hibernate, suspend or power off past those blocks."
+  local tmp ok=1; tmp=$(mktemp)
+  sed "s/USER/$(id -un)/" "$here/polkit/49-omarchy-guards.rules.in" >"$tmp"
+  if sudo install -m 644 -o root -g root -T "$tmp" "$RULE_FILE"; then echo "Installed $RULE_FILE."; ok=0
+  else echo "Didn't install the rule."; fi
+  rm -f "$tmp"
+  return $ok
 }
 
 setup() {
+  local did=0
   case "${1:-run}" in
     check) setup_json; return ;;
     remove)
       [ -e "$RULE_FILE" ] || { echo "No rule to remove."; return 0; }
-      sudo rm -f -- "$RULE_FILE" && echo "Removed $RULE_FILE." ;;
+      sudo rm -f -- "$RULE_FILE" && echo "Removed $RULE_FILE."; return ;;
+    hibernation) setup_hibernation && did=1 ;;
+    rule) setup_rule && did=1 ;;
     run)
-      local did=0 hib
-      hib=$(hibernate_state)
-      echo "Guards setup: the low-battery action is $LOW_BATTERY_ACTION."
-      echo
-      if [ "$LOW_BATTERY_ACTION" = hibernate ]; then
-        case "$hib" in
-          ready) echo "Hibernation: set up." ;;
-          missing)
-            echo "Hibernation isn't set up. Omarchy's setup makes a swapfile and turns on resume from it;"
-            echo "it takes effect after a restart."
-            if omarchy-hibernation-setup; then did=1; else echo "Hibernation setup failed: the guard will suspend instead."; fi ;;
-          disabled) echo "Hibernation: Omarchy has sleep turned off on this machine. The guard can only warn." ;;
-          *) echo "Hibernation isn't supported on this machine: the guard will suspend instead." ;;
-        esac
-        echo
-      fi
-      if past_blocks_allowed; then
-        echo "Acting past other programs' sleep blocks: allowed."
-      else
-        echo "Other programs (T3 Code, video players, ...) can block sleep, and then the $LOW_BATTERY_ACTION would be refused."
-        echo "A polkit rule lets you, in your own active session, hibernate, suspend or power off past those blocks."
-        local tmp; tmp=$(mktemp)
-        sed "s/USER/$(id -un)/" "$here/polkit/49-omarchy-guards.rules.in" >"$tmp"
-        if sudo install -m 644 -o root -g root -T "$tmp" "$RULE_FILE"; then echo "Installed $RULE_FILE."; did=1
-        else echo "Didn't install the rule."; fi
-        rm -f "$tmp"
-      fi
-      echo
-      [ "$did" = 1 ] && restart_for LOW_BATTERY_ACTION
-      echo "Done." ;;
-    *) die "guards setup [check|remove]" ;;
+      echo "Guards setup: the low-battery action is $LOW_BATTERY_ACTION."; echo
+      [ "$LOW_BATTERY_ACTION" = hibernate ] && { setup_hibernation && did=1; echo; }
+      # Hibernation may change what the guard does, and so what the rule must allow.
+      setup_rule && did=1 ;;
+    *) die "guards setup [hibernation|rule|check|remove]" ;;
   esac
+  echo
+  [ "$did" = 1 ] && restart_for LOW_BATTERY_ACTION
+  echo "Done."
 }
 
 case "${1:-status}" in

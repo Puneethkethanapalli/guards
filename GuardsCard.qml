@@ -90,7 +90,7 @@ Column {
   // One-time setup the low-battery action still needs on this machine.
   Rectangle {
     width: parent.width
-    visible: !!w.setupState.needed
+    visible: !!w.setupState.needed || (w.setupState.action === "hibernate" && w.hibernation === "reboot")
     height: visible ? setupColumn.implicitHeight + Style.space(20) : 0
     radius: Style.cornerRadius
     color: "transparent"
@@ -106,10 +106,10 @@ Column {
 
       Text {
         width: parent.width
-        visible: w.setupState.action === "hibernate" && w.setupState.hibernation === "missing"
+        visible: w.setupState.action === "hibernate" && (w.hibernation === "missing" || w.hibernation === "reboot")
         textFormat: Text.PlainText
         wrapMode: Text.Wrap
-        text: strings.t("setup.hibernation")
+        text: strings.t(w.hibernation === "reboot" ? "setup.reboot" : "setup.hibernation")
         color: Commons.Color.popups.text
         font.family: Style.font.family
         font.pixelSize: Style.font.bodySmall
@@ -119,12 +119,13 @@ Column {
         visible: w.setupState.pastBlocks === false
         textFormat: Text.PlainText
         wrapMode: Text.Wrap
-        text: strings.t("setup.pastBlocks").arg(w.opt(String(w.setupState.action || "hibernate")).toLowerCase())
+        text: strings.t("setup.pastBlocks").arg(strings.t("eff." + String(w.setupState.effective || "hibernate")))
         color: Commons.Color.popups.text
         font.family: Style.font.family
         font.pixelSize: Style.font.bodySmall
       }
       Button {
+        visible: !!w.setupState.needed
         text: strings.t("setup.button")
         bordered: true
         foreground: Commons.Color.popups.text
@@ -132,6 +133,7 @@ Column {
       }
       Text {
         width: parent.width
+        visible: !!w.setupState.needed
         textFormat: Text.PlainText
         wrapMode: Text.Wrap
         text: strings.t("setup.hint")
@@ -193,8 +195,68 @@ Column {
       width: parent.width
       label: strings.t("set.lowBatteryAction")
       value: w.cfg.LOW_BATTERY_ACTION || "hibernate"
-      options: w.options(["hibernate", "suspend", "poweroff", "notify"])
+      options: w.actionOptions
       onPicked: function(v) { w.setConfig("LOW_BATTERY_ACTION", v) }
+    }
+
+    // What hibernation needs on this machine, while it isn't ready.
+    Rectangle {
+      width: parent.width
+      visible: w.hibernation !== "ready"
+      height: visible ? hibColumn.implicitHeight + Style.space(20) : 0
+      radius: Style.cornerRadius
+      color: "transparent"
+      border.width: Math.max(1, Style.normalBorderWidth)
+      border.color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.25)
+
+      Column {
+        id: hibColumn
+        x: Style.space(10)
+        y: Style.space(10)
+        width: parent.width - Style.space(20)
+        spacing: Style.space(4)
+
+        Text {
+          width: parent.width
+          textFormat: Text.PlainText
+          wrapMode: Text.Wrap
+          text: strings.t("hib." + w.hibernation + ".title")
+          color: Commons.Color.popups.text
+          font.family: Style.font.family
+          font.pixelSize: Style.font.bodySmall
+          font.bold: true
+        }
+        Text {
+          width: parent.width
+          textFormat: Text.PlainText
+          wrapMode: Text.Wrap
+          text: strings.t("hib." + w.hibernation + ".body")
+          color: Commons.Color.popups.text
+          opacity: 0.75
+          font.family: Style.font.family
+          font.pixelSize: Style.font.caption
+        }
+        Text {
+          width: parent.width
+          visible: w.hibernation === "missing"
+          topPadding: Style.space(4)
+          textFormat: Text.PlainText
+          wrapMode: Text.Wrap
+          text: strings.t("hib.missing.step1") + "\n" + strings.t("hib.missing.step2")
+          color: Commons.Color.popups.text
+          font.family: Style.font.family
+          font.pixelSize: Style.font.caption
+        }
+        Item { width: 1; height: Style.space(4); visible: w.hibernation === "missing" }
+        Button {
+          visible: w.hibernation === "missing"
+          text: strings.t("hib.missing.button")
+          bordered: true
+          foreground: Commons.Color.popups.text
+          fontSize: Style.font.bodySmall
+          onClicked: w.runSetup("hibernation")
+        }
+      }
     }
     SettingNumber { w: column.w; key: "LOW_BATTERY_WARN"; fallback: 15; label: strings.t("set.lowBatteryWarn"); from: 0; to: 100 }
     CycleRow {

@@ -20,18 +20,9 @@ trap 'drop_lock' EXIT
 
 act() {
   local cap=$1 verb
-  case "$LOW_BATTERY_ACTION" in
-    notify) notify critical "Battery at ${cap}%: plug in the charger"; return ;;
-    suspend) verb=suspend ;;
-    poweroff) verb=poweroff ;;
-    *) verb=hibernate ;;
-  esac
-  # No hibernation on this machine (not set up, or turned off): suspend, which keeps the run in RAM for days at a
-  # low charge.
-  if [ "$verb" = hibernate ] && [ "$(hibernate_state)" != ready ]; then
-    say "hibernation is $(hibernate_state) here: suspending instead (guards setup sets hibernation up)"
-    verb=suspend
-  fi
+  verb=$(effective_action)
+  [ "$verb" != "$LOW_BATTERY_ACTION" ] && say "hibernation is $(hibernate_state) here: $verb instead of $LOW_BATTERY_ACTION"
+  [ "$verb" = notify ] && { notify critical "Battery at ${cap}%: plug in the charger"; return; }
   say "on battery at ${cap}%: letting the lock go and running $verb"
   notify critical "Battery at ${cap}%: $verb now"
   sleep 3
@@ -46,10 +37,10 @@ act() {
 }
 
 end=$(deadline)
-say "holding: $what; at ${LOW_BATTERY}% on battery: $LOW_BATTERY_ACTION$([ "$LOW_BATTERY" = 0 ] && echo ' (off)')"
+say "holding: $what; at ${LOW_BATTERY}% on battery: $(effective_action)$([ "$LOW_BATTERY" = 0 ] && echo ' (off)')"
 [ -n "$lid" ] || say "no lid switch found: the display stays as it is"
-[ "$LOW_BATTERY_ACTION" = hibernate ] && [ "$(hibernate_state)" != ready ] && say "hibernation is $(hibernate_state) here: will suspend instead (guards setup)"
-past_blocks_allowed || say "other programs' sleep blocks may stop the $LOW_BATTERY_ACTION: guards setup allows it"
+[ "$(effective_action)" != "$LOW_BATTERY_ACTION" ] && say "hibernation is $(hibernate_state) here: will $(effective_action) instead of $LOW_BATTERY_ACTION (guards setup)"
+past_blocks_allowed || say "other programs' sleep blocks may stop the $(effective_action): guards setup allows it"
 take_lock
 last=""; warned=0; acted=0
 while ! past "$end"; do
@@ -64,12 +55,12 @@ while ! past "$end"; do
   if on_battery; then
     cap=$(battery_pct)
     if [ "$LOW_BATTERY_WARN" -gt 0 ] && [ "$cap" -le "$LOW_BATTERY_WARN" ] && [ "$warned" = 0 ] && [ "$cap" -gt "$LOW_BATTERY" ]; then
-      say "on battery at ${cap}%: warning"; notify normal "Battery at ${cap}%: $LOW_BATTERY_ACTION at ${LOW_BATTERY}%"; warned=1
+      say "on battery at ${cap}%: warning"; notify normal "Battery at ${cap}%: $(effective_action) at ${LOW_BATTERY}%"; warned=1
     fi
     if [ "$LOW_BATTERY" -gt 0 ] && [ "$cap" -le "$LOW_BATTERY" ] && [ "$acted" = 0 ]; then
       act "$cap"
       # Only warn once per discharge; a hibernate or suspend comes back and may act again.
-      [ "$LOW_BATTERY_ACTION" = notify ] && acted=1
+      [ "$(effective_action)" = notify ] && acted=1
     fi
   else
     warned=0; acted=0

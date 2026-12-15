@@ -54,6 +54,9 @@ BarWidget {
   function cfgInt(key, fallback) { var n = parseInt(cfg[key]); return isNaN(n) ? fallback : n }
   function guardDescription(name) {
     if (guardOn(name) && lastLine(name).length > 0) return lastLine(name)
+    if (name === "lid") return cfgInt("LOW_BATTERY", 10) > 0
+      ? strings.t("lid.description").arg(Commons.I18n.formatNumber(cfgInt("LOW_BATTERY", 10))).arg(effectiveText())
+      : strings.t("lid.description.never")
     if (name === "oled" && cfg.OLED_WHEN === "stay-awake") return strings.t("oled.description.stayAwake")
     if (name === "profile") return strings.t("profile.description")
       .arg(opt(cfg.PROFILE_BUSY || "performance")).arg(opt(cfg.PROFILE_IDLE || "balanced")).arg(opt(cfg.PROFILE_BATTERY || "balanced"))
@@ -62,8 +65,22 @@ BarWidget {
 
   readonly property var setupState: status.setup || ({})
   function shellQuote(text) { return "'" + String(text).replace(/'/g, "'\\''") + "'" }
-  function runSetup() {
-    root.bar.run("omarchy-launch-floating-terminal-with-presentation bash " + shellQuote(root.cli) + " setup")
+  function runSetup(step) {
+    root.bar.run("omarchy-launch-floating-terminal-with-presentation bash " + shellQuote(root.cli) + " setup" + (step ? " " + step : ""))
+  }
+  readonly property string hibernation: String(setupState.hibernation || "ready")
+  // The low-battery choices, with the ones this machine can't do greyed out.
+  readonly property var actionOptions: [
+    { value: "hibernate", label: opt("hibernate"), disabled: hibernation !== "ready", note: strings.t("note." + hibernation) },
+    { value: "suspend", label: opt("suspend"), disabled: hibernation === "disabled", note: strings.t("note.disabled") },
+    { value: "poweroff", label: opt("poweroff") },
+    { value: "notify", label: opt("notify") }
+  ]
+  function effectiveText() {
+    var eff = String(setupState.effective || cfg.LOW_BATTERY_ACTION || "hibernate")
+    var chosen = String(cfg.LOW_BATTERY_ACTION || "hibernate")
+    var text = strings.t("eff." + eff)
+    return eff === chosen ? text : strings.t("eff.instead").arg(text).arg(strings.t("eff." + chosen))
   }
 
   function refresh() { if (!statusProc.running) statusProc.running = true }

@@ -4,7 +4,8 @@ import qs.Commons as Commons
 import qs.Ui
 
 // A setting with a few choices: its label, and a button showing the current choice that steps to the next on click
-// (right-click steps back). `options` is [{ value, label }]; the caller writes `picked(value)` to the setting.
+// (right-click steps back). `options` is [{ value, label, disabled, note }]; a disabled choice is skipped, and when it
+// is the current one it shows greyed with its note. The caller writes `picked(value)` to the setting.
 Item {
   id: row
   property string label: ""
@@ -18,10 +19,15 @@ Item {
     for (var i = 0; i < options.length; i++) if (String(options[i].value) === value) return i
     return 0
   }
+  readonly property var current: options.length ? options[indexOfValue()] : null
+  readonly property bool currentDisabled: !!(current && current.disabled)
   function step(by) {
     if (!options.length) return
-    var i = (indexOfValue() + by + options.length) % options.length
-    row.picked(String(options[i].value))
+    var i = indexOfValue()
+    for (var n = 0; n < options.length; n++) {
+      i = (i + by + options.length) % options.length
+      if (!options[i].disabled) { row.picked(String(options[i].value)); return }
+    }
   }
 
   Text {
@@ -45,7 +51,8 @@ Item {
     bordered: true
     foreground: Commons.Color.popups.text
     fontSize: Style.font.bodySmall
-    text: row.options.length ? String(row.options[row.indexOfValue()].label) : row.value
+    text: row.current ? String(row.current.label) + (row.currentDisabled && row.current.note ? " · " + row.current.note : "") : row.value
+    opacity: row.currentDisabled ? 0.45 : 1
     onClicked: row.step(1)
     onRightClicked: row.step(-1)
   }

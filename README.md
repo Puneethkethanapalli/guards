@@ -97,9 +97,12 @@ The lid guard's low-battery action can need two things a fresh Omarchy doesn't h
 `guards setup`:
 
 - **Hibernation.** Omarchy leaves it off until `omarchy-hibernation-setup` makes a swapfile and turns on resume;
-  `guards setup` runs that, and it takes effect after a restart. Until then the guard suspends instead of
-  hibernating, which keeps the run in RAM for days at a low charge.
+  `guards setup hibernation` runs that, and it works only after you restart the laptop. Until then **Hibernate** is
+  greyed out in the card with what it needs ("set up first", "restart first"), the steps are shown under it, and the
+  guard suspends instead, which keeps the run in RAM for days at a low charge. If Omarchy has sleep turned off, both
+  Hibernate and Suspend are greyed out and the guard only warns.
 - **Acting past other programs' sleep blocks.** Programs such as T3 Code or a video player can block sleep, and
   logind then refuses the hibernate, suspend or power off without an admin password. `guards setup` installs a polkit
-  rule, `/etc/polkit-1/rules.d/49-omarchy-guards.rules`, that allows those three for your user in your own active
-  local session, and nothing else. `guards setup remove` takes it out; `guards setup check` shows what's missing.
+  rule (`guards setup rule`), `/etc/polkit-1/rules.d/49-omarchy-guards.rules`, that allows those three for your user
+  in your own active local session, and nothing else. `guards setup remove` takes it out; `guards setup check` shows
+  what's missing.

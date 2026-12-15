@@ -16,6 +16,7 @@ omarchy plugin add https://github.com/puneethkethanapalli/guards --enable --yes
 
 That puts the shield on the right of the bar. Update with `omarchy plugin update io.github.puneethkethanapalli.guards`,
 remove with `omarchy plugin remove io.github.puneethkethanapalli.guards` (stop the guards first: `guards stop all`).
+After an update, `omarchy restart shell` loads the new widget; the bar keeps the old one until then.
 
 Needs `jq`, `powerprofilesctl` and Hyprland, all part of Omarchy.
 

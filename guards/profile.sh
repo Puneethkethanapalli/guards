@@ -1,30 +1,34 @@
 #!/usr/bin/env bash
-# Power profile watcher. Balanced by default (cooler); performance while a timing-sensitive run is going (a process
-# matching PERF_PATTERNS); balanced again a minute after it ends, so two runs back to back don't flap it.
-# On battery, balanced whatever runs. Ends by itself after MAX_H hours; the profile stays as it is.
+# Power profile watcher. PROFILE_IDLE by default; PROFILE_BUSY while a process matches a PERF_PATTERN; back to
+# PROFILE_IDLE PROFILE_COOLDOWN seconds after the last one ends, so two runs back to back don't flap it.
+# On battery, PROFILE_BATTERY whatever runs. When it stops, the profile stays as it is.
 set -u
 . "$(dirname "$0")/common.sh"
-end=$(( $(date +%s) + MAX_H * 3600 ))
+STEP=10
 perf_running() {
   local p
   for p in "${PERF_PATTERNS[@]}"; do pgrep -f -- "$p" >/dev/null 2>&1 && return 0; done
   return 1
 }
-say "watching; profile now $(powerprofilesctl get 2>/dev/null)"
+end=$(deadline)
+say "watching: $PROFILE_BUSY while busy, $PROFILE_IDLE otherwise, $PROFILE_BATTERY on battery; ${#PERF_PATTERNS[@]} patterns"
 quiet=0
-while [ "$(date +%s)" -lt "$end" ]; do
+while ! past "$end"; do
   now=$(powerprofilesctl get 2>/dev/null)
   if on_battery; then
-    want=balanced; quiet=0
+    want=$PROFILE_BATTERY; why="on battery"; quiet=0
   elif perf_running; then
-    want=performance; quiet=0
+    want=$PROFILE_BUSY; why="a test run"; quiet=0
   else
-    quiet=$((quiet + 1))
-    if [ "$quiet" -ge 3 ]; then want=balanced; else want=$now; fi
+    quiet=$((quiet + STEP))
+    if [ "$quiet" -ge "$PROFILE_COOLDOWN" ]; then want=$PROFILE_IDLE; why="nothing running"; else want=$now; fi
   fi
   if [ -n "$want" ] && [ "$want" != "$now" ]; then
-    powerprofilesctl set "$want" 2>/dev/null && say "$now -> $want"
+    if powerprofilesctl set "$want" 2>/dev/null; then
+      say "$now -> $want ($why)"
+      [ "$NOTIFY_PROFILE" = yes ] && notify low "Power profile: $want ($why)"
+    fi
   fi
-  sleep 20
+  sleep "$STEP"
 done
-say "ended after ${MAX_H} h"
+say "turned itself off after ${AUTO_OFF_HOURS} h"; notify normal "Power profile watcher turned itself off after ${AUTO_OFF_HOURS} h"

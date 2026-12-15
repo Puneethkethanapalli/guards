@@ -1,45 +1,159 @@
 #!/usr/bin/env bash
-# guards: start, stop and show the Omarchy Guards, each a user systemd unit (guard-lid, guard-oled, guard-profile).
-#   guards status              JSON: each guard's state and last log line, and the power state
-#   guards start <guard|all>   guard: lid, oled, profile
+# guards: start, stop and set up the Omarchy Guards, each a user systemd unit (guard-lid, guard-oled, guard-profile).
+#   guards status                     JSON: each guard's state and last log line, the power state and the settings
+#   guards start <guard|all>          guard: lid, oled, profile
 #   guards stop <guard|all>
 #   guards toggle <guard>
-#   guards log <guard>         follow its journal
-#   guards on-ac <cmd...>      the charger guard: wait while on battery, then run cmd (GUARDS_BATTERY_OK=1 skips the wait)
+#   guards restart <guard|all>        only those running
+#   guards log <guard>                follow its journal
+#   guards config                     list the settings, with defaults and allowed values
+#   guards config get <KEY>
+#   guards config set <KEY> <value> [<KEY> <value>...]   restarts the running guards that read them
+#   guards config add PERF_PATTERN <pattern>  /  guards config remove PERF_PATTERN <pattern>
+#   guards config reset [KEY]         back to the default (all settings with no KEY)
+#   guards config edit                open the file in $EDITOR
+#   guards autostart                  start the START_AT_LOGIN guards, once per login (the bar widget runs this)
+#   guards on-ac <cmd...>             the charger guard: wait while on battery, then run cmd (GUARDS_BATTERY_OK=1 skips)
 set -u
 here=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
 . "$here/guards/common.sh"
 ALL=(lid oled profile)
 
-valid() { case "$1" in lid | oled | profile) return 0 ;; esac; echo "guards: no guard '$1' (lid, oled, profile)" >&2; exit 2; }
+die() { echo "guards: $*" >&2; exit 2; }
+valid() { case "$1" in lid | oled | profile) return 0 ;; esac; die "no guard '$1' (lid, oled, profile)"; }
 names() { if [ "$1" = all ]; then echo "${ALL[@]}"; else echo "$1"; fi; }
 active() { systemctl --user is-active --quiet "guard-$1"; }
 
 start() {
   systemctl --user stop "guard-$1" 2>/dev/null
   systemctl --user reset-failed "guard-$1" 2>/dev/null
-  systemd-run --user --quiet --collect --unit="guard-$1" -E HOME="$HOME" -E PATH="$PATH" \
-    ${XDG_CONFIG_HOME:+-E XDG_CONFIG_HOME="$XDG_CONFIG_HOME"} bash "$here/guards/$1.sh"
+  systemd-run --user --quiet --collect --unit="guard-$1" --description="Omarchy Guards: $1" \
+    -E HOME="$HOME" -E PATH="$PATH" ${XDG_CONFIG_HOME:+-E XDG_CONFIG_HOME="$XDG_CONFIG_HOME"} \
+    bash "$here/guards/$1.sh"
+}
+
+# Rewrites the config file: drops KEY's lines (or only the line KEY=value, for a list) and appends new ones.
+conf_drop() {
+  local key=$1 only=${2-} tmp
+  [ -f "$CONF" ] || return 0
+  tmp=$(mktemp "$CONF.XXXX")
+  awk -v k="$key" -v v="$only" -v whole="${2+x}" '
+    { line = $0; sub(/^[ \t]+/, "", line) }
+    index(line, k "=") == 1 || index(line, k " =") == 1 {
+      if (whole == "") next
+      val = substr(line, index(line, "=") + 1); sub(/^[ \t]+/, "", val)
+      if (val == v || val == "\"" v "\"" || val == "'"'"'" v "'"'"'") next
+    }
+    { print }' "$CONF" >"$tmp" && mv "$tmp" "$CONF"
+}
+conf_append() {
+  mkdir -p "$(dirname "$CONF")"
+  [ -f "$CONF" ] || printf '# Omarchy Guards settings: KEY=value lines. guards config lists them all.\n' >"$CONF"
+  printf '%s=%s\n' "$1" "$2" >>"$CONF"
+}
+readers() { awk '{print $NF}' <<<"$(setting_spec "$1")" | tr , ' '; }
+restart_for() {
+  local k g todo=""
+  for k in "$@"; do for g in $(readers "$k"); do [ "$g" = - ] || todo="$todo $g"; done; done
+  for g in $(tr ' ' '\n' <<<"$todo" | sort -u); do active "$g" && { start "$g"; echo "restarted $g"; }; done
+  return 0
+}
+check_start_list() {
+  local g
+  for g in $(tr ',' ' ' <<<"$1"); do case "$g" in lid | oled | profile) ;; *) die "START_AT_LOGIN: guards from lid, oled, profile, comma-separated" ;; esac; done
+}
+
+config() {
+  local sub=${1:-list}; shift || true
+  case "$sub" in
+    list)
+      local s key kind def r
+      printf '%-19s %-30s %-28s %s\n' KEY NOW DEFAULT ALLOWED
+      for s in "${SETTINGS[@]}"; do
+        read -r key kind def r <<<"$s"
+        [ "$key" = INHIBIT_REASON ] && def="Unattended run"
+        if [ "$key" = PERF_PATTERN ]; then
+          printf '%-19s %-30s %-28s %s\n' "$key" "${#PERF_PATTERNS[@]} patterns" "${#DEFAULT_PERF_PATTERNS[@]} patterns" "list: guards config add/remove"
+          local p; for p in "${PERF_PATTERNS[@]}"; do printf '    %s\n' "$p"; done
+          continue
+        fi
+        printf '%-19s %-30s %-28s %s\n' "$key" "${!key:-(none)}" "$([ "$def" = - ] && echo '(none)' || echo "$def")" "${kind#enum:}"
+      done
+      echo "File: $CONF" ;;
+    get)
+      local key=${1:?guards config get <KEY>}
+      setting_spec "$key" >/dev/null || die "no setting $key"
+      if [ "$key" = PERF_PATTERN ]; then printf '%s\n' "${PERF_PATTERNS[@]}"; else echo "${!key}"; fi ;;
+    set)
+      [ $# -ge 2 ] && [ $(($# % 2)) = 0 ] || die "guards config set <KEY> <value> [<KEY> <value>...]"
+      local keys=() args=("$@") i msg
+      for ((i = 0; i < ${#args[@]}; i += 2)); do
+        [ "${args[i]}" = PERF_PATTERN ] && die "PERF_PATTERN is a list: guards config add/remove PERF_PATTERN <pattern>"
+        msg=$(setting_valid "${args[i]}" "${args[i+1]}") || die "$msg"
+        [ "${args[i]}" = START_AT_LOGIN ] && check_start_list "${args[i+1]}"
+      done
+      for ((i = 0; i < ${#args[@]}; i += 2)); do conf_drop "${args[i]}"; conf_append "${args[i]}" "${args[i+1]}"; keys+=("${args[i]}"); done
+      restart_for "${keys[@]}" ;;
+    add | remove)
+      [ "${1:-}" = PERF_PATTERN ] && [ -n "${2:-}" ] || die "guards config $sub PERF_PATTERN <pattern>"
+      local msg; msg=$(setting_valid PERF_PATTERN "$2") || die "$msg"
+      if [ "$sub" = add ]; then
+        # The first own pattern replaces the defaults: keep them by writing them out first.
+        grep -q '^[[:space:]]*PERF_PATTERN[[:space:]]*=' "$CONF" 2>/dev/null \
+          || { local p; for p in "${DEFAULT_PERF_PATTERNS[@]}"; do conf_append PERF_PATTERN "$p"; done; }
+        conf_drop PERF_PATTERN "$2"; conf_append PERF_PATTERN "$2"
+      else
+        grep -q '^[[:space:]]*PERF_PATTERN[[:space:]]*=' "$CONF" 2>/dev/null \
+          || { local p; for p in "${DEFAULT_PERF_PATTERNS[@]}"; do conf_append PERF_PATTERN "$p"; done; }
+        conf_drop PERF_PATTERN "$2"
+      fi
+      restart_for PERF_PATTERN ;;
+    reset)
+      if [ -n "${1:-}" ]; then setting_spec "$1" >/dev/null || die "no setting $1"; conf_drop "$1"; restart_for "$1"
+      else
+        [ -f "$CONF" ] && mv "$CONF" "$CONF.bak" && echo "moved the old settings to $CONF.bak"
+        restart_for $(for s in "${SETTINGS[@]}"; do echo "${s%% *}"; done)
+      fi ;;
+    edit) mkdir -p "$(dirname "$CONF")"; [ -f "$CONF" ] || conf_drop x; exec "${EDITOR:-nano}" "$CONF" ;;
+    *) die "guards config [list|get|set|add|remove|reset|edit]" ;;
+  esac
 }
 
 case "${1:-status}" in
   status)
-    out='{}'
+    out='{"guards":{}}'
     for g in "${ALL[@]}"; do
       st=$(systemctl --user is-active "guard-$g" 2>/dev/null)
       line=$(journalctl --user -u "guard-$g" -t bash -n 1 -o cat --no-pager 2>/dev/null | head -c 200)
       out=$(jq -c --arg g "$g" --arg s "$st" --arg l "$line" '.guards[$g] = {state: $s, last: $l}' <<<"$out")
     done
+    cfg='{}'
+    for s in "${SETTINGS[@]}"; do
+      k=${s%% *}; [ "$k" = PERF_PATTERN ] && continue
+      cfg=$(jq -c --arg k "$k" --arg v "${!k}" '.[$k] = $v' <<<"$cfg")
+    done
+    cfg=$(jq -c '.PERF_PATTERN = $ARGS.positional' --args "${PERF_PATTERNS[@]}" <<<"$cfg")
     jq -c --argjson bat "$(on_battery && echo true || echo false)" --argjson pct "$(battery_pct)" \
-      --arg prof "$(powerprofilesctl get 2>/dev/null)" '. + {onBattery: $bat, battery: $pct, profile: $prof}' <<<"$out"
+      --argjson awake "$(stay_awake && echo true || echo false)" --arg prof "$(powerprofilesctl get 2>/dev/null)" \
+      --argjson cfg "$cfg" --arg file "$CONF" \
+      '. + {onBattery: $bat, battery: $pct, profile: $prof, stayAwake: $awake, config: $cfg, configFile: $file}' <<<"$out"
     ;;
-  start | stop) [ "${2:-}" = all ] || valid "${2:?guards $1 <guard|all>}" ;;&
-  start) for g in $(names "${2:?guards start <guard|all>}"); do start "$g"; done ;;
-  stop) for g in $(names "${2:?guards stop <guard|all>}"); do systemctl --user stop "guard-$g" 2>/dev/null; done; true ;;
+  start | stop | restart) [ "${2:-}" = all ] || valid "${2:?guards $1 <guard|all>}" ;;&
+  start) for g in $(names "$2"); do start "$g"; done ;;
+  stop) for g in $(names "$2"); do systemctl --user stop "guard-$g" 2>/dev/null; done; true ;;
+  restart) for g in $(names "$2"); do active "$g" && start "$g"; done; true ;;
   toggle) valid "${2:?guards toggle <guard>}"; if active "$2"; then systemctl --user stop "guard-$2"; else start "$2"; fi ;;
   log) valid "${2:?guards log <guard>}"; exec journalctl --user -u "guard-$2" -f ;;
+  config) shift; config "$@" ;;
+  autostart)
+    mark="${XDG_RUNTIME_DIR:-/tmp}/omarchy-guards.autostarted"
+    [ -e "$mark" ] && exit 0
+    : >"$mark"
+    for g in $(tr ',' ' ' <<<"$START_AT_LOGIN"); do
+      case "$g" in lid | oled | profile) active "$g" || { start "$g"; echo "started $g"; } ;; esac
+    done ;;
   on-ac)
-    shift; [ $# -gt 0 ] || { echo "guards on-ac <cmd...>" >&2; exit 2; }
+    shift; [ $# -gt 0 ] || die "guards on-ac <cmd...>"
     waited=0
     while [ "${GUARDS_BATTERY_OK:-}" != 1 ] && on_battery; do
       [ $((waited % 60)) -eq 0 ] && echo "guards: on battery, waiting for the charger to run: $* (GUARDS_BATTERY_OK=1 runs it anyway)" >&2
@@ -48,6 +162,6 @@ case "${1:-status}" in
     [ "$waited" -gt 0 ] && echo "guards: the charger is back after ${waited} s" >&2
     exec "$@"
     ;;
-  -h | --help | help) sed -n '2,8p' "$0" | sed 's/^# \{0,1\}//' ;;
-  *) echo "guards: unknown command '$1' (guards help)" >&2; exit 2 ;;
+  -h | --help | help) awk 'NR > 1 && !/^#/ {exit} NR > 1 {sub(/^# ?/, ""); print}' "$0" ;;
+  *) die "unknown command '$1' (guards help)" ;;
 esac

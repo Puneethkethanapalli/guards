@@ -4,18 +4,35 @@ import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
 
-// Guards: three switches for unattended runs, each a user systemd unit run by bin/guards.
-// Click opens the card; right-click turns all on, or all off when any is on.
+// Guards: switches for unattended runs, each a user systemd unit run by bin/guards, and their settings.
+// Guard settings live in ~/.config/omarchy/guards.conf (guards config); bar settings in the widget's own options:
+//   omarchy bar set io.github.puneethkethanapalli.guards <key> <value>
+//   rightClick: all | lid | oled | profile | popup | none   showCount: true | false   highlightWhenOn: true | false
+//   guards: ["lid","oled","profile"] (--json; the guards shown)   refreshSeconds: 3-300
 BarWidget {
   id: root
   implicitWidth: button.implicitWidth
   implicitHeight: button.implicitHeight
 
   readonly property string cli: String(Qt.resolvedUrl("bin/guards")).replace(/^file:\/\//, "")
-  readonly property var guardNames: ["lid", "oled", "profile"]
+  readonly property var allGuards: ["lid", "oled", "profile"]
+
+  // Bar options.
+  readonly property string rightClick: String(setting("rightClick", "all"))
+  readonly property bool showCount: String(setting("showCount", false)) === "true"
+  readonly property bool highlightWhenOn: String(setting("highlightWhenOn", false)) === "true"
+  readonly property int refreshSeconds: Math.max(3, Math.min(300, Number(setting("refreshSeconds", 10)) || 10))
+  readonly property var shownGuards: {
+    var list = setting("guards", [])
+    var out = []
+    if (list && list.length !== undefined) for (var i = 0; i < list.length; i++) if (allGuards.indexOf(String(list[i])) >= 0) out.push(String(list[i]))
+    return out.length ? out : allGuards
+  }
 
   property var status: ({})
+  readonly property var cfg: status.config || ({})
   property bool popupOpen: false
+  property bool settingsOpen: false
   property string pending: ""
   function close() { popupOpen = false }
 
@@ -27,7 +44,21 @@ BarWidget {
     var g = status.guards && status.guards[name]
     return g && typeof g.last === "string" ? g.last.slice(0, 160) : ""
   }
-  readonly property int onCount: (guardOn("lid") ? 1 : 0) + (guardOn("oled") ? 1 : 0) + (guardOn("profile") ? 1 : 0)
+  readonly property int onCount: {
+    var n = 0
+    for (var i = 0; i < shownGuards.length; i++) if (guardOn(shownGuards[i])) n++
+    return n
+  }
+  function opt(value) { return strings.t("opt." + value) }
+  function options(values) { return values.map(function(v) { return { value: v, label: root.opt(v) } }) }
+  function cfgInt(key, fallback) { var n = parseInt(cfg[key]); return isNaN(n) ? fallback : n }
+  function guardDescription(name) {
+    if (guardOn(name) && lastLine(name).length > 0) return lastLine(name)
+    if (name === "oled" && cfg.OLED_WHEN === "stay-awake") return strings.t("oled.description.stayAwake")
+    if (name === "profile") return strings.t("profile.description")
+      .arg(opt(cfg.PROFILE_BUSY || "performance")).arg(opt(cfg.PROFILE_IDLE || "balanced")).arg(opt(cfg.PROFILE_BATTERY || "balanced"))
+    return strings.t(name + ".description")
+  }
 
   function refresh() { if (!statusProc.running) statusProc.running = true }
   function act(verb, name) {
@@ -35,6 +66,39 @@ BarWidget {
     root.pending = name
     actionProc.command = ["bash", root.cli, verb, name]
     actionProc.running = true
+  }
+
+  // Settings are written together after a short pause, so stepping a number doesn't restart a guard per step.
+  property var pendingConfig: ({})
+  function setConfig(key, value) {
+    var next = Object.assign({}, pendingConfig)
+    next[key] = String(value)
+    pendingConfig = next
+    // Show the new value straight away.
+    var c = Object.assign({}, cfg); c[key] = String(value)
+    var s = Object.assign({}, status); s.config = c; status = s
+    configTimer.restart()
+  }
+  function toggleStartAtLogin(name) {
+    var list = String(cfg.START_AT_LOGIN || "").split(",").filter(function(g) { return g.length > 0 && g !== name })
+    if (String(cfg.START_AT_LOGIN || "").split(",").indexOf(name) < 0) list.push(name)
+    setConfig("START_AT_LOGIN", list.join(","))
+  }
+  function startsAtLogin(name) { return String(cfg.START_AT_LOGIN || "").split(",").indexOf(name) >= 0 }
+
+  Timer {
+    id: configTimer
+    interval: 600
+    onTriggered: {
+      if (configProc.running) { restart(); return }
+      var keys = Object.keys(root.pendingConfig)
+      if (!keys.length) return
+      var cmd = ["bash", root.cli, "config", "set"]
+      for (var i = 0; i < keys.length; i++) cmd.push(keys[i], root.pendingConfig[keys[i]])
+      root.pendingConfig = ({})
+      configProc.command = cmd
+      configProc.running = true
+    }
   }
 
   Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
@@ -45,6 +109,7 @@ BarWidget {
     stdout: StdioCollector {
       waitForEnd: true
       onStreamFinished: {
+        if (Object.keys(root.pendingConfig).length) return
         try { root.status = JSON.parse(text) } catch (e) { console.warn("guards: bad status: " + e) }
       }
     }
@@ -53,15 +118,28 @@ BarWidget {
   Process {
     id: actionProc
     onExited: function(exitCode) {
-      if (exitCode !== 0) root.bar.run("omarchy-notification-send 'Guards' " + JSON.stringify(strings.t("notify.failed").arg(root.pending)))
+      if (exitCode !== 0) root.bar.run("omarchy-notification-send " + JSON.stringify(strings.t("notify.failed").arg(root.pending)))
       root.pending = ""
       root.refresh()
     }
   }
 
-  // One systemctl and journalctl round every 10 s keeps the icon true to units started or ended elsewhere.
+  Process {
+    id: configProc
+    stderr: StdioCollector { id: configErr; waitForEnd: true }
+    onExited: function(exitCode) {
+      if (exitCode !== 0) console.warn("guards: config set failed: " + String(configErr.text).slice(0, 300))
+      root.refresh()
+    }
+  }
+
+  // Start the guards set to start at login, once per login.
+  Process { id: autostartProc; command: ["bash", root.cli, "autostart"]; onExited: root.refresh() }
+  Component.onCompleted: autostartProc.running = true
+
+  // One systemctl and journalctl round keeps the icon true to units started or ended elsewhere.
   Timer {
-    interval: root.popupOpen ? 3000 : 10000
+    interval: root.popupOpen ? 3000 : root.refreshSeconds * 1000
     running: true
     repeat: true
     triggeredOnStart: true
@@ -72,11 +150,31 @@ BarWidget {
     id: button
     anchors.fill: parent
     bar: root.bar
-    text: root.onCount === 0 ? "󰒙" : root.onCount === 3 ? "󰕥" : "󰞀"
-    tooltipText: strings.t("tooltip").arg(root.onCount)
+    active: root.highlightWhenOn && root.onCount > 0
+    text: (root.onCount === 0 ? "󰒙" : root.onCount === root.shownGuards.length ? "󰕥" : "󰞀")
+      + (root.showCount && root.onCount > 0 ? " " + Commons.I18n.formatNumber(root.onCount) : "")
+    tooltipText: {
+      var lines = []
+      for (var i = 0; i < root.shownGuards.length; i++) {
+        var g = root.shownGuards[i]
+        lines.push(strings.t("tooltip.line").arg(strings.t(g + ".label")).arg(strings.t(root.guardOn(g) ? "state.on" : "state.off")))
+      }
+      var right = root.rightClick === "all" ? strings.t("right.all")
+        : root.allGuards.indexOf(root.rightClick) >= 0 ? strings.t("right.one").arg(strings.t(root.rightClick + ".label"))
+        : root.rightClick === "popup" ? strings.t("right.popup") : strings.t("right.none")
+      return strings.t("tooltip").arg(root.onCount).arg(root.shownGuards.length).arg(lines.join("\n")).arg(right)
+    }
     onPressed: function(mouseButton) {
-      if (mouseButton === Qt.RightButton) root.act(root.onCount > 0 ? "stop" : "start", "all")
-      else { root.popupOpen = !root.popupOpen; if (root.popupOpen) root.refresh() }
+      if (mouseButton === Qt.RightButton && root.rightClick !== "popup") {
+        if (root.rightClick === "all") {
+          root.act(root.onCount > 0 ? "stop" : "start", "all")
+        } else if (root.allGuards.indexOf(root.rightClick) >= 0) {
+          root.act(root.guardOn(root.rightClick) ? "stop" : "start", root.rightClick)
+        }
+        return
+      }
+      root.popupOpen = !root.popupOpen
+      if (root.popupOpen) root.refresh()
     }
   }
 
@@ -86,66 +184,21 @@ BarWidget {
     bar: root.bar
     owner: root
     open: root.popupOpen
-    contentWidth: popup.fittedContentWidth(Style.space(340))
+    contentWidth: popup.fittedContentWidth(Style.space(360))
     contentHeight: popup.fittedContentHeight(column.implicitHeight)
 
-    Column {
-      id: column
-      width: parent.width
-      spacing: Style.space(8)
+    Flickable {
+      anchors.fill: parent
+      contentWidth: width
+      contentHeight: column.implicitHeight
+      clip: true
+      boundsBehavior: Flickable.StopAtBounds
+      interactive: contentHeight > height
 
-      Text {
-        textFormat: Text.PlainText
-        text: strings.t("title")
-        color: Commons.Color.popups.text
-        font.family: Style.font.family
-        font.pixelSize: Style.font.subtitle
-        font.bold: true
-      }
-
-      Text {
+      GuardsCard {
+        id: column
         width: parent.width
-        textFormat: Text.PlainText
-        wrapMode: Text.Wrap
-        visible: root.status.battery !== undefined
-        text: (root.status.onBattery ? strings.t("power.battery") : strings.t("power.charger"))
-                .arg(Commons.I18n.formatNumber(root.status.battery || 0))
-              + (root.status.profile ? " · " + strings.t("power.profile").arg(String(root.status.profile).slice(0, 32)) : "")
-        color: root.status.onBattery ? Commons.Color.accent : Commons.Color.popups.text
-        opacity: root.status.onBattery ? 1 : 0.7
-        font.family: Style.font.family
-        font.pixelSize: Style.font.caption
-      }
-
-      Repeater {
-        model: root.guardNames
-        Toggle {
-          required property string modelData
-          width: column.width
-          foreground: Commons.Color.popups.text
-          label: strings.t(modelData + ".label")
-          description: root.guardOn(modelData) && root.lastLine(modelData).length > 0
-            ? root.lastLine(modelData) : strings.t(modelData + ".description")
-          checked: root.guardOn(modelData)
-          opacity: root.pending === modelData || root.pending === "all" ? 0.6 : 1
-          onClicked: root.act(checked ? "stop" : "start", modelData)
-        }
-      }
-
-      Row {
-        spacing: Style.space(8)
-        Button {
-          text: strings.t("allOn")
-          bordered: true
-          foreground: Commons.Color.popups.text
-          onClicked: root.act("start", "all")
-        }
-        Button {
-          text: strings.t("allOff")
-          bordered: true
-          foreground: Commons.Color.popups.text
-          onClicked: root.act("stop", "all")
-        }
+        w: root
       }
     }
   }

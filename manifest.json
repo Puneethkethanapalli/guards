@@ -2,19 +2,81 @@
   "schemaVersion": 1,
   "id": "io.github.puneethkethanapalli.guards",
   "name": "Guards",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "author": "puneethkethanapalli",
   "license": "MIT",
   "homepage": "https://github.com/puneethkethanapalli/guards",
   "repository": "https://github.com/puneethkethanapalli/guards",
   "description": "Guards for unattended runs on a laptop: keep running with the lid closed and hibernate on low battery, turn an idle OLED off, and switch the power profile to performance while tests run",
-  "kinds": ["bar-widget"],
-  "entryPoints": { "barWidget": "BarWidget.qml" },
+  "kinds": [
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "barWidget": "BarWidget.qml"
+  },
   "barWidget": {
     "displayName": "Guards",
     "description": "Lid and power guard, OLED guard and power profile watcher switches",
     "category": "System",
     "allowMultiple": false,
-    "defaultSection": "right"
+    "defaultSection": "right",
+    "defaults": {
+      "rightClick": "all",
+      "showCount": false,
+      "highlightWhenOn": false,
+      "guards": [],
+      "refreshSeconds": 10
+    },
+    "schema": [
+      {
+        "key": "rightClick",
+        "type": "string",
+        "label": "Right-click",
+        "description": "all, lid, oled, profile, popup or none",
+        "defaultValue": "all"
+      },
+      {
+        "key": "showCount",
+        "type": "boolean",
+        "label": "Show how many guards are on",
+        "defaultValue": false
+      },
+      {
+        "key": "highlightWhenOn",
+        "type": "boolean",
+        "label": "Alert colour while a guard is on",
+        "defaultValue": false
+      },
+      {
+        "key": "guards",
+        "type": "multiselect",
+        "label": "Guards shown",
+        "description": "Leave empty to show all three.",
+        "noSelectionText": "All guards",
+        "options": [
+          {
+            "value": "lid",
+            "label": "Lid and power"
+          },
+          {
+            "value": "oled",
+            "label": "OLED"
+          },
+          {
+            "value": "profile",
+            "label": "Power profile"
+          }
+        ]
+      },
+      {
+        "key": "refreshSeconds",
+        "type": "integer",
+        "label": "Check the guards every (seconds)",
+        "min": 3,
+        "max": 300,
+        "step": 1,
+        "defaultValue": 10
+      }
+    ]
   }
 }

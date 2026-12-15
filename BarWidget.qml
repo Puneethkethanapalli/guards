@@ -32,7 +32,10 @@ BarWidget {
   property var status: ({})
   readonly property var cfg: status.config || ({})
   property bool popupOpen: false
-  property bool settingsOpen: false
+  // Which settings drawers are open: a guard's name, or "general".
+  property var expanded: ({})
+  function isOpen(name) { return !!expanded[name] }
+  function toggleOpen(name) { var e = Object.assign({}, expanded); e[name] = !e[name]; expanded = e }
   property string pending: ""
   function close() { popupOpen = false }
 

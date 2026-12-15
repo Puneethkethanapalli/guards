@@ -22,12 +22,13 @@ Needs `jq`, `powerprofilesctl` and Hyprland, all part of Omarchy.
 
 ## Use
 
-Click the shield for the switches and **Settings**; right-click turns all on, or all off when any is on.
+Click the shield for the switches. The arrow beside each switch opens that guard's settings, with sliders for the numbers;
+**All guards** holds the ones they share. Right-click turns all on, or all off when any is on.
 The icon is an outline with none on, half-filled with some, and checked with all of them.
 
 ## Settings
 
-Everything in the card's Settings is also a line in `~/.config/omarchy/guards.conf`, which `guards config` reads and
+Every setting in the card is also a line in `~/.config/omarchy/guards.conf`, which `guards config` reads and
 writes. A change restarts the running guards it affects.
 
 | Setting | Default | |

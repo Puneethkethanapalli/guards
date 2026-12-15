@@ -57,5 +57,9 @@
   "opt.power-saver": "Power saver",
   "opt.yes": "On",
   "opt.no": "Off",
-  "notify.failed": "Guards: %1 didn't work. See guards log or the journal."
+  "notify.failed": "Guards: %1 didn't work. See guards log or the journal.",
+  "setup.hibernation": "Hibernation isn't set up, so on low battery the guard suspends instead.",
+  "setup.pastBlocks": "Other programs' sleep blocks can stop the low-battery %1.",
+  "setup.button": "Finish setup",
+  "setup.hint": "Opens a terminal and asks for your password once."
 }

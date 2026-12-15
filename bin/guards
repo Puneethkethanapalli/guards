@@ -12,6 +12,10 @@
 #   guards config add PERF_PATTERN <pattern>  /  guards config remove PERF_PATTERN <pattern>
 #   guards config reset [KEY]         back to the default (all settings with no KEY)
 #   guards config edit                open the file in $EDITOR
+#   guards setup                      one-time setup for the low-battery action, with a password prompt: hibernation
+#                                     (Omarchy's omarchy-hibernation-setup) and acting past other programs' sleep blocks
+#   guards setup check                what setup is missing, as JSON
+#   guards setup remove               remove the sleep-block rule
 #   guards autostart                  start the START_AT_LOGIN guards, once per login (the bar widget runs this)
 #   guards on-ac <cmd...>             the charger guard: wait while on battery, then run cmd (GUARDS_BATTERY_OK=1 skips)
 set -u
@@ -119,6 +123,57 @@ config() {
   esac
 }
 
+setup_json() {
+  local hib past=true needs=false
+  hib=$(hibernate_state)
+  past_blocks_allowed || past=false
+  [ "$LOW_BATTERY_ACTION" = hibernate ] && [ "$hib" = missing ] && needs=true
+  [ "$past" = false ] && needs=true
+  jq -nc --arg hib "$hib" --argjson past "$past" --argjson needs "$needs" --arg action "$LOW_BATTERY_ACTION" \
+    '{hibernation: $hib, pastBlocks: $past, needed: $needs, action: $action}'
+}
+
+setup() {
+  case "${1:-run}" in
+    check) setup_json; return ;;
+    remove)
+      [ -e "$RULE_FILE" ] || { echo "No rule to remove."; return 0; }
+      sudo rm -f -- "$RULE_FILE" && echo "Removed $RULE_FILE." ;;
+    run)
+      local did=0 hib
+      hib=$(hibernate_state)
+      echo "Guards setup: the low-battery action is $LOW_BATTERY_ACTION."
+      echo
+      if [ "$LOW_BATTERY_ACTION" = hibernate ]; then
+        case "$hib" in
+          ready) echo "Hibernation: set up." ;;
+          missing)
+            echo "Hibernation isn't set up. Omarchy's setup makes a swapfile and turns on resume from it;"
+            echo "it takes effect after a restart."
+            if omarchy-hibernation-setup; then did=1; else echo "Hibernation setup failed: the guard will suspend instead."; fi ;;
+          disabled) echo "Hibernation: Omarchy has sleep turned off on this machine. The guard can only warn." ;;
+          *) echo "Hibernation isn't supported on this machine: the guard will suspend instead." ;;
+        esac
+        echo
+      fi
+      if past_blocks_allowed; then
+        echo "Acting past other programs' sleep blocks: allowed."
+      else
+        echo "Other programs (T3 Code, video players, ...) can block sleep, and then the $LOW_BATTERY_ACTION would be refused."
+        echo "A polkit rule lets you, in your own active session, hibernate, suspend or power off past those blocks."
+        local tmp; tmp=$(mktemp)
+        sed "s/USER/$(id -un)/" "$here/polkit/49-omarchy-guards.rules.in" >"$tmp"
+        if sudo install -m 644 -o root -g root -T "$tmp" "$RULE_FILE"; then echo "Installed $RULE_FILE."; did=1
+        else echo "Didn't install the rule."; fi
+        rm -f "$tmp"
+      fi
+      echo
+      [ "$did" = 1 ] && restart_for LOW_BATTERY_ACTION
+      echo "Done." ;;
+    *) die "guards setup [check|remove]" ;;
+  esac
+}
+
 case "${1:-status}" in
   status)
     out='{"guards":{}}'
@@ -135,8 +190,8 @@ case "${1:-status}" in
     cfg=$(jq -c '.PERF_PATTERN = $ARGS.positional' --args "${PERF_PATTERNS[@]}" <<<"$cfg")
     jq -c --argjson bat "$(on_battery && echo true || echo false)" --argjson pct "$(battery_pct)" \
       --argjson awake "$(stay_awake && echo true || echo false)" --arg prof "$(powerprofilesctl get 2>/dev/null)" \
-      --argjson cfg "$cfg" --arg file "$CONF" \
-      '. + {onBattery: $bat, battery: $pct, profile: $prof, stayAwake: $awake, config: $cfg, configFile: $file}' <<<"$out"
+      --argjson cfg "$cfg" --arg file "$CONF" --argjson setup "$(setup_json)" \
+      '. + {onBattery: $bat, battery: $pct, profile: $prof, stayAwake: $awake, config: $cfg, configFile: $file, setup: $setup}' <<<"$out"
     ;;
   start | stop | restart) [ "${2:-}" = all ] || valid "${2:?guards $1 <guard|all>}" ;;&
   start) for g in $(names "$2"); do start "$g"; done ;;
@@ -145,6 +200,7 @@ case "${1:-status}" in
   toggle) valid "${2:?guards toggle <guard>}"; if active "$2"; then systemctl --user stop "guard-$2"; else start "$2"; fi ;;
   log) valid "${2:?guards log <guard>}"; exec journalctl --user -u "guard-$2" -f ;;
   config) shift; config "$@" ;;
+  setup) shift; setup "$@" ;;
   autostart)
     mark="${XDG_RUNTIME_DIR:-/tmp}/omarchy-guards.autostarted"
     [ -e "$mark" ] && exit 0

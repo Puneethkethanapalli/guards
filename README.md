@@ -90,13 +90,16 @@ guards on-ac <cmd...>      # the charger guard: wait while on battery, then run 
 `on-ac` is the charger guard: put it in front of a heavy command (CI, browser tests, model checks) and it waits for
 the charger. `GUARDS_BATTERY_OK=1` runs it anyway.
 
-## Hibernate past other programs' sleep blocks
+## One-time setup for the low-battery action
 
-Programs such as T3 Code hold a sleep block while agents work, and logind refuses a plain hibernate under it.
-The lid guard first asks past blocks, which needs a polkit rule (hibernate only, this user only):
+The lid guard's low-battery action can need two things a fresh Omarchy doesn't have yet. The card shows a
+**Finish setup** button while either is missing (it opens a terminal and asks for your password once), or run
+`guards setup`:
 
-```
-sed "s/USER/$USER/" ~/.config/omarchy/plugins/io.github.puneethkethanapalli.guards/polkit/49-omarchy-guards-hibernate.rules.in | sudo tee /etc/polkit-1/rules.d/49-omarchy-guards-hibernate.rules
-```
-
-Hibernate also needs free swap of about half the RAM in use, or it fails with ENOSPC.
+- **Hibernation.** Omarchy leaves it off until `omarchy-hibernation-setup` makes a swapfile and turns on resume;
+  `guards setup` runs that, and it takes effect after a restart. Until then the guard suspends instead of
+  hibernating, which keeps the run in RAM for days at a low charge.
+- **Acting past other programs' sleep blocks.** Programs such as T3 Code or a video player can block sleep, and
+  logind then refuses the hibernate, suspend or power off without an admin password. `guards setup` installs a polkit
+  rule, `/etc/polkit-1/rules.d/49-omarchy-guards.rules`, that allows those three for your user in your own active
+  local session, and nothing else. `guards setup remove` takes it out; `guards setup check` shows what's missing.

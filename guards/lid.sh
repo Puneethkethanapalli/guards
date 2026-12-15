@@ -19,13 +19,19 @@ drop_lock() { [ -n "$lock" ] && kill "$lock" 2>/dev/null; wait "$lock" 2>/dev/nu
 trap 'drop_lock' EXIT
 
 act() {
-  local cap=$1
+  local cap=$1 verb
   case "$LOW_BATTERY_ACTION" in
     notify) notify critical "Battery at ${cap}%: plug in the charger"; return ;;
     suspend) verb=suspend ;;
     poweroff) verb=poweroff ;;
     *) verb=hibernate ;;
   esac
+  # No hibernation on this machine (not set up, or turned off): suspend, which keeps the run in RAM for days at a
+  # low charge.
+  if [ "$verb" = hibernate ] && [ "$(hibernate_state)" != ready ]; then
+    say "hibernation is $(hibernate_state) here: suspending instead (guards setup sets hibernation up)"
+    verb=suspend
+  fi
   say "on battery at ${cap}%: letting the lock go and running $verb"
   notify critical "Battery at ${cap}%: $verb now"
   sleep 3
@@ -42,6 +48,8 @@ act() {
 end=$(deadline)
 say "holding: $what; at ${LOW_BATTERY}% on battery: $LOW_BATTERY_ACTION$([ "$LOW_BATTERY" = 0 ] && echo ' (off)')"
 [ -n "$lid" ] || say "no lid switch found: the display stays as it is"
+[ "$LOW_BATTERY_ACTION" = hibernate ] && [ "$(hibernate_state)" != ready ] && say "hibernation is $(hibernate_state) here: will suspend instead (guards setup)"
+past_blocks_allowed || say "other programs' sleep blocks may stop the $LOW_BATTERY_ACTION: guards setup allows it"
 take_lock
 last=""; warned=0; acted=0
 while ! past "$end"; do

@@ -60,6 +60,12 @@ BarWidget {
     return strings.t(name + ".description")
   }
 
+  readonly property var setupState: status.setup || ({})
+  function shellQuote(text) { return "'" + String(text).replace(/'/g, "'\\''") + "'" }
+  function runSetup() {
+    root.bar.run("omarchy-launch-floating-terminal-with-presentation bash " + shellQuote(root.cli) + " setup")
+  }
+
   function refresh() { if (!statusProc.running) statusProc.running = true }
   function act(verb, name) {
     if (actionProc.running) return

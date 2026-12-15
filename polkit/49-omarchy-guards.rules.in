@@ -1,0 +1,16 @@
+// Omarchy Guards: lets USER, in an active local session, hibernate, suspend or power off past other programs'
+// sleep blocks, so the lid guard's low-battery action works while something else holds a sleep inhibitor.
+// Installed by `guards setup`; removed by `guards setup remove`.
+polkit.addRule(function (action, subject) {
+  var allowed = [
+    "org.freedesktop.login1.hibernate",
+    "org.freedesktop.login1.hibernate-ignore-inhibit",
+    "org.freedesktop.login1.suspend",
+    "org.freedesktop.login1.suspend-ignore-inhibit",
+    "org.freedesktop.login1.power-off",
+    "org.freedesktop.login1.power-off-ignore-inhibit"
+  ];
+  if (allowed.indexOf(action.id) >= 0 && subject.user == "USER" && subject.local && subject.active) {
+    return polkit.Result.YES;
+  }
+});

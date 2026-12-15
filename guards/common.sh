@@ -107,6 +107,39 @@ battery_pct() {
 
 stay_awake() { [ -f "$STAY_AWAKE_FILE" ]; }
 
+RULE_FILE=/etc/polkit-1/rules.d/49-omarchy-guards.rules
+
+# Hibernation: ready, missing (Omarchy can set it up), disabled (Omarchy turned sleep off) or unsupported.
+hibernate_state() {
+  if command -v omarchy-sleep-disabled >/dev/null && omarchy-sleep-disabled; then echo disabled; return; fi
+  if command -v omarchy-hibernation-available >/dev/null; then
+    if omarchy-hibernation-available; then echo ready; return; fi
+    [ -r /sys/power/image_size ] && grep -qw disk /sys/power/state 2>/dev/null && { echo missing; return; }
+    echo unsupported; return
+  fi
+  # Not Omarchy: ask logind.
+  case "$(busctl call org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager CanHibernate 2>/dev/null)" in
+    *'"yes"'* | *'"challenge"'* | *'"inhibited"'*) echo ready ;;
+    *) echo unsupported ;;
+  esac
+}
+
+# The logind action that acting past other programs' sleep blocks needs, for LOW_BATTERY_ACTION.
+past_blocks_action() {
+  case "$LOW_BATTERY_ACTION" in
+    hibernate) echo org.freedesktop.login1.hibernate-ignore-inhibit ;;
+    suspend) echo org.freedesktop.login1.suspend-ignore-inhibit ;;
+    poweroff) echo org.freedesktop.login1.power-off-ignore-inhibit ;;
+  esac
+}
+
+# Whether this user may do LOW_BATTERY_ACTION past sleep blocks without a password (true for notify).
+past_blocks_allowed() {
+  local a; a=$(past_blocks_action)
+  [ -z "$a" ] && return 0
+  pkcheck --action-id "$a" --process $$ >/dev/null 2>&1
+}
+
 # Hyprland 0.56+ (Lua config) refuses "hyprctl dispatch dpms off": the Lua form first, the old one for an older Hyprland.
 dpms() {
   hyprctl dispatch "hl.dsp.dpms({ action = \"$1\" })" >/dev/null 2>&1

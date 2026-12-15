@@ -87,6 +87,62 @@ Column {
     font.pixelSize: Style.font.caption
   }
 
+  // One-time setup the low-battery action still needs on this machine.
+  Rectangle {
+    width: parent.width
+    visible: !!w.setupState.needed
+    height: visible ? setupColumn.implicitHeight + Style.space(20) : 0
+    radius: Style.cornerRadius
+    color: "transparent"
+    border.width: Math.max(1, Style.normalBorderWidth)
+    border.color: Commons.Color.accent
+
+    Column {
+      id: setupColumn
+      x: Style.space(10)
+      y: Style.space(10)
+      width: parent.width - Style.space(20)
+      spacing: Style.space(6)
+
+      Text {
+        width: parent.width
+        visible: w.setupState.action === "hibernate" && w.setupState.hibernation === "missing"
+        textFormat: Text.PlainText
+        wrapMode: Text.Wrap
+        text: strings.t("setup.hibernation")
+        color: Commons.Color.popups.text
+        font.family: Style.font.family
+        font.pixelSize: Style.font.bodySmall
+      }
+      Text {
+        width: parent.width
+        visible: w.setupState.pastBlocks === false
+        textFormat: Text.PlainText
+        wrapMode: Text.Wrap
+        text: strings.t("setup.pastBlocks").arg(w.opt(String(w.setupState.action || "hibernate")).toLowerCase())
+        color: Commons.Color.popups.text
+        font.family: Style.font.family
+        font.pixelSize: Style.font.bodySmall
+      }
+      Button {
+        text: strings.t("setup.button")
+        bordered: true
+        foreground: Commons.Color.popups.text
+        onClicked: w.runSetup()
+      }
+      Text {
+        width: parent.width
+        textFormat: Text.PlainText
+        wrapMode: Text.Wrap
+        text: strings.t("setup.hint")
+        color: Commons.Color.popups.text
+        opacity: 0.6
+        font.family: Style.font.family
+        font.pixelSize: Style.font.caption
+      }
+    }
+  }
+
   Repeater {
     model: w.shownGuards
     Toggle {

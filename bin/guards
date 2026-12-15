@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# guards: start, stop and show the Omarchy Guards, each a user systemd unit (guard-lid, guard-oled, guard-profile).
+#   guards status              JSON: each guard's state and last log line, and the power state
+#   guards start <guard|all>   guard: lid, oled, profile
+#   guards stop <guard|all>
+#   guards toggle <guard>
+#   guards log <guard>         follow its journal
+#   guards on-ac <cmd...>      the charger guard: wait while on battery, then run cmd (GUARDS_BATTERY_OK=1 skips the wait)
+set -u
+here=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
+. "$here/guards/common.sh"
+ALL=(lid oled profile)
+
+valid() { case "$1" in lid | oled | profile) return 0 ;; esac; echo "guards: no guard '$1' (lid, oled, profile)" >&2; exit 2; }
+names() { if [ "$1" = all ]; then echo "${ALL[@]}"; else echo "$1"; fi; }
+active() { systemctl --user is-active --quiet "guard-$1"; }
+
+start() {
+  systemctl --user stop "guard-$1" 2>/dev/null
+  systemctl --user reset-failed "guard-$1" 2>/dev/null
+  systemd-run --user --quiet --collect --unit="guard-$1" -E HOME="$HOME" -E PATH="$PATH" \
+    ${XDG_CONFIG_HOME:+-E XDG_CONFIG_HOME="$XDG_CONFIG_HOME"} bash "$here/guards/$1.sh"
+}
+
+case "${1:-status}" in
+  status)
+    out='{}'
+    for g in "${ALL[@]}"; do
+      st=$(systemctl --user is-active "guard-$g" 2>/dev/null)
+      line=$(journalctl --user -u "guard-$g" -t bash -n 1 -o cat --no-pager 2>/dev/null | head -c 200)
+      out=$(jq -c --arg g "$g" --arg s "$st" --arg l "$line" '.guards[$g] = {state: $s, last: $l}' <<<"$out")
+    done
+    jq -c --argjson bat "$(on_battery && echo true || echo false)" --argjson pct "$(battery_pct)" \
+      --arg prof "$(powerprofilesctl get 2>/dev/null)" '. + {onBattery: $bat, battery: $pct, profile: $prof}' <<<"$out"
+    ;;
+  start | stop) [ "${2:-}" = all ] || valid "${2:?guards $1 <guard|all>}" ;;&
+  start) for g in $(names "${2:?guards start <guard|all>}"); do start "$g"; done ;;
+  stop) for g in $(names "${2:?guards stop <guard|all>}"); do systemctl --user stop "guard-$g" 2>/dev/null; done; true ;;
+  toggle) valid "${2:?guards toggle <guard>}"; if active "$2"; then systemctl --user stop "guard-$2"; else start "$2"; fi ;;
+  log) valid "${2:?guards log <guard>}"; exec journalctl --user -u "guard-$2" -f ;;
+  on-ac)
+    shift; [ $# -gt 0 ] || { echo "guards on-ac <cmd...>" >&2; exit 2; }
+    waited=0
+    while [ "${GUARDS_BATTERY_OK:-}" != 1 ] && on_battery; do
+      [ $((waited % 60)) -eq 0 ] && echo "guards: on battery, waiting for the charger to run: $* (GUARDS_BATTERY_OK=1 runs it anyway)" >&2
+      sleep 5; waited=$((waited + 5))
+    done
+    [ "$waited" -gt 0 ] && echo "guards: the charger is back after ${waited} s" >&2
+    exec "$@"
+    ;;
+  -h | --help | help) sed -n '2,8p' "$0" | sed 's/^# \{0,1\}//' ;;
+  *) echo "guards: unknown command '$1' (guards help)" >&2; exit 2 ;;
+esac

@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "id": "io.github.puneethkethanapalli.guards",
+  "name": "Guards",
+  "version": "1.0.0",
+  "author": "puneethkethanapalli",
+  "license": "MIT",
+  "homepage": "https://github.com/puneethkethanapalli/guards",
+  "repository": "https://github.com/puneethkethanapalli/guards",
+  "description": "Guards for unattended runs on a laptop: keep running with the lid closed and hibernate on low battery, turn an idle OLED off, and switch the power profile to performance while tests run",
+  "kinds": ["bar-widget"],
+  "entryPoints": { "barWidget": "BarWidget.qml" },
+  "barWidget": {
+    "displayName": "Guards",
+    "description": "Lid and power guard, OLED guard and power profile watcher switches",
+    "category": "System",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}

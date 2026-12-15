@@ -1,0 +1,16 @@
+{
+  "title": "Guards",
+  "tooltip": "Guards: %1 of 3 on\nClick: guards · Right-click: all on or off",
+  "lid.label": "Lid and power",
+  "lid.description": "Runs on with the lid closed, display off under it; hibernates on battery when low",
+  "oled.label": "OLED",
+  "oled.description": "Turns the display off after a while with no input",
+  "profile.label": "Power profile",
+  "profile.description": "Performance while tests run, balanced otherwise and on battery",
+  "power.battery": "On battery, %1%",
+  "power.charger": "On the charger, %1%",
+  "power.profile": "Profile: %1",
+  "allOn": "All on",
+  "allOff": "All off",
+  "notify.failed": "A guard didn't start: guards log %1"
+}

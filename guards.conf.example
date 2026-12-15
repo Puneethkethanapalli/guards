@@ -1,0 +1,13 @@
+# Copy to ~/.config/omarchy/guards.conf and change what you need. Read when a guard starts.
+LOW=10                 # lid guard: hibernate on battery at this % or less
+WHY="Unattended run"   # lid guard: the reason systemd-inhibit --list shows
+IDLE_S=120             # OLED guard: display off after this many seconds with no input
+STEP=5                 # OLED guard: seconds between checks
+INPUT_IRQ='i8042|xhci_hcd|ELAN|SYNA|ALPS|i2c-hid|i2c_hid'  # OLED guard: /proc/interrupts lines that count as input
+MAX_H=168              # OLED guard and profile watcher end by themselves after this many hours
+PERF_PATTERNS=(        # profile watcher: performance while a process matches one of these (pgrep -f)
+  'node.*vitest'
+  '^node --import tsx scripts/ci-local\.ts'
+  'playwright.*test'
+  'supabase test db'
+)
